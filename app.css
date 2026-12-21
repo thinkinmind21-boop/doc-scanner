@@ -218,3 +218,12 @@ body[data-empty="1"] .dock .main { display: none; }
 input.inline { position: absolute; transform-origin: top left; margin: 0; padding: 0 2px; border: 0; outline: 2px solid var(--frame); outline-offset: 0; line-height: 1; border-radius: 0; box-sizing: border-box; }
 .mv { position: absolute; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 8px 8px 8px 0; background: var(--frame); color: #111; font-size: 18px; line-height: 1; cursor: grab; touch-action: none; }
 @media (min-width: 920px) { .stage { min-height: 62vh; max-height: 78vh; } }
+
+/* page strip delete button */
+.thumbw { position: relative; flex: none; }
+.tx { position: absolute; top: -6px; inset-inline-end: -6px; z-index: 2; width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid var(--surface); background: var(--ink); color: var(--bg); display: grid; place-items: center; cursor: pointer; }
+.tx:hover { background: var(--danger); color: #fff; }
+.thumb .ok { inset-inline-end: auto; inset-inline-start: 4px; }
+.strip { padding-top: 10px; padding-inline: 8px; }
+.toast { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.toast-act { border: 0; background: transparent; color: var(--accent-ink); background: var(--accent); border-radius: 8px; padding: 4px 12px; font-weight: 700; cursor: pointer; min-height: 32px; }

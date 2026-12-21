@@ -23,14 +23,21 @@ const state = {
 let seq = 0;
 let toastTimer = 0;
 
-function toast(msg, ms = 2600) {
+function toast(msg, ms = 2600, action) {
   const t = $('#toast');
-  t.textContent = msg; t.hidden = false;
+  t.textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'toast-act'; b.textContent = action.label;
+    b.onclick = () => { t.hidden = true; action.fn(); };
+    t.append(b);
+  }
+  t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
-function ask(title, msg, yes = 'موافق') {
+function ask(title, msg, yes = 'OK') {
   return new Promise(res => {
     $('#askTitle').textContent = title;
     $('#askMsg').textContent = msg;
@@ -227,13 +234,13 @@ const cur = () => state.pages[state.cur];
 
 async function addFiles(files) {
   files = [...files].filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|bmp)$/i.test(f.name));
-  if (!files.length) { toast('اختار صورة (JPG ولا PNG)'); return; }
-  showProgress('كنحضّر الصور…', '', 0.1);
+  if (!files.length) { toast('Choose an image (JPG or PNG)'); return; }
+  showProgress('Preparing images…', '', 0.1);
   try {
     let i = 0;
     for (const f of files) {
       i++;
-      setProgress(`كنحضّر الصورة ${i} من ${files.length}`, '', i / files.length);
+      setProgress(`Preparing image ${i} of ${files.length}`, '', i / files.length);
       const c = await blobToCanvas(f);
       const blob = await canvasToBlob(c);
       const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), n: ++seq, src: blob, thumb: makeThumb(c), filter: 'orig', layers: [], text: '', conf: null, ocr: 'idle', ver: 0 };
@@ -245,24 +252,31 @@ async function addFiles(files) {
     state.tab = 'img';
   } catch (e) {
     console.error(e);
-    toast('ما قدرتش نقرا هاد الصورة. جرّب وحدة أخرى.');
+    toast('Could not open this image. Try another one.');
   } finally { hideProgress(); }
   renderAll();
 }
 
-async function deletePage() {
-  const p = cur(); if (!p) return;
-  if (!(await ask('نمسح هاد الصفحة؟', 'الصورة والنص ديالها غيتمسحو.', 'امسح'))) return;
+function deletePage(i = state.cur) {
+  const p = state.pages[i]; if (!p) return;
+  flushEditor();
   dropCaches(p); removePersisted(p.id);
   state.sel = null;
-  state.pages.splice(state.cur, 1);
-  state.cur = clamp(state.cur, 0, state.pages.length - 1);
+  state.pages.splice(i, 1);
+  if (i < state.cur) state.cur--;
+  state.cur = clamp(state.cur, 0, Math.max(0, state.pages.length - 1));
   renderAll();
+  toast('Page deleted', 6000, { label: 'Undo', fn: () => {
+    state.pages.splice(Math.min(i, state.pages.length), 0, p);
+    persistPage(p);
+    state.cur = state.pages.indexOf(p);
+    renderAll();
+  } });
 }
 
 async function newDoc() {
   if (!state.pages.length) return;
-  if (!(await ask('مستند جديد؟', 'كاع الصفحات والنصوص الحالية غيتمسحو.', 'مسح وبدا من جديد'))) return;
+  if (!(await ask('Start a new document?', 'All current pages and texts will be deleted.', 'Delete and start over'))) return;
   srcCache.clear(); procCache.clear();
   state.pages = []; state.cur = 0; state.sel = null; await clearPersisted();
   renderAll();
@@ -280,7 +294,7 @@ async function replaceSource(p, canvas) {
   p.src = await canvasToBlob(canvas);
   p.thumb = makeThumb(canvas);
   dropCaches(p); p.ver++;
-  if ((p.layers || []).length) { p.layers = []; toast('تبدّلات الصورة. ضغط «استخرج النص» مرة أخرى باش تبان الأسطر.', 4200); }
+  if ((p.layers || []).length) { p.layers = []; toast('The picture changed. Tap “Read text” again to detect the lines.', 4200); }
   state.sel = null;
   persistPage(p);
   renderStrip(); renderImage();
@@ -307,21 +321,26 @@ function renderTabs() {
 function renderStrip() {
   const el = $('#strip'); el.textContent = '';
   state.pages.forEach((p, i) => {
+    const w = document.createElement('div'); w.className = 'thumbw';
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'thumb'; b.style.backgroundImage = `url("${p.thumb}")`;
-    b.setAttribute('aria-label', 'الصفحة ' + (i + 1));
+    b.setAttribute('aria-label', 'Page ' + (i + 1));
     if (i === state.cur) b.setAttribute('aria-current', 'true');
     const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1; b.append(n);
-    if (p.ocr === 'done') { const ok = document.createElement('span'); ok.className = 'ok'; ok.title = 'النص ممدود'; b.append(ok); }
+    if (p.ocr === 'done') { const ok = document.createElement('span'); ok.className = 'ok'; ok.title = 'Text read'; b.append(ok); }
     b.onclick = () => selectPage(i);
-    el.append(b);
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'tx'; x.title = 'Delete page ' + (i + 1); x.setAttribute('aria-label', 'Delete page ' + (i + 1));
+    x.innerHTML = '<svg width="14" height="14"><use href="#i-close"/></svg>';
+    x.onclick = e => { e.stopPropagation(); deletePage(i); };
+    w.append(b, x); el.append(w);
   });
   const add = document.createElement('button');
-  add.type = 'button'; add.className = 'thumb'; add.setAttribute('aria-label', 'زيد صفحة');
+  add.type = 'button'; add.className = 'thumb'; add.setAttribute('aria-label', 'Add page');
   add.style.display = 'grid'; add.style.placeItems = 'center'; add.style.color = 'var(--accent)'; add.style.borderStyle = 'dashed';
   add.innerHTML = '<svg width="26" height="26"><use href="#i-plus"/></svg>';
   add.onclick = () => $('#inGal').click();
-  el.append(add);
+  const addw = document.createElement('div'); addw.className = 'thumbw'; addw.append(add); el.append(addw);
   $('#btnOcrAll').hidden = state.pages.length < 2;
 }
 
@@ -360,7 +379,7 @@ function layersFromBlocks(blocks) {
     const bold = words.length > 0 && words.filter(w => w.is_bold).length > words.length / 2;
     const font = words.length > 0 && words.filter(w => w.is_serif).length > words.length / 2 ? 'serif' : 'sans';
     out.push({ id: newLid(), kind: 'ocr', text: t, orig: t, x: bb.x0, y: bb.y0, w: bb.x1 - bb.x0, h: bb.y1 - bb.y0,
-      ox: 0, oy: 0, size: null, bold, bold0: bold, font, font0: font, color: null, del: false });
+      ox: 0, oy: 0, size: null, bold, bold0: bold, font, font0: font, color: null, del: false, anchor: hasArabic(t) ? 'right' : 'left' });
   }
   return out;
 }
@@ -429,10 +448,11 @@ function boxOf(l) {
   mctx.font = `${l.bold ? '700 ' : ''}${size}px ${FONTS[l.font]}`;
   const tw = mctx.measureText(l.text || ' ').width;
   const rtl = hasArabic(l.text);
+  const right = l.anchor ? l.anchor === 'right' : rtl;
   const w = Math.max(l.kind === 'new' ? 0 : l.w, tw + 4);
   const h = Math.max(l.h, size * 1.12);
-  const x = (rtl ? l.x + l.w - w : l.x) + l.ox;
-  return { x, y: l.y + (l.h - h) / 2 + l.oy, w, h, size, rtl };
+  const x = (right ? l.x + l.w - w : l.x) + l.ox;
+  return { x, y: l.y + (l.h - h) / 2 + l.oy, w, h, size, rtl, right };
 }
 
 /* Paint the area of a line with the colours around it (fades between the 4 edges). */
@@ -521,10 +541,10 @@ function drawLayerText(ctx, l, ink) {
   ctx.font = `${l.bold ? '700 ' : ''}${b.size}px ${FONTS[l.font]}`;
   ctx.textBaseline = 'alphabetic';
   ctx.direction = b.rtl ? 'rtl' : 'ltr';
-  ctx.textAlign = b.rtl ? 'right' : 'left';
+  ctx.textAlign = b.right ? 'right' : 'left';
   ctx.fillStyle = l.color || rgbCss(ink);
   const m = ctx.measureText(l.text);
-  const ox = b.rtl ? b.x + b.w - 2 : b.x + (m.actualBoundingBoxLeft || 0);   // line the first letter up with the old one
+  const ox = b.right ? b.x + b.w - 2 : b.x + (m.actualBoundingBoxLeft || 0);   // line the first letter up with the old one
   ctx.fillText(l.text, ox, baselineOf(l, b.size));
 }
 
@@ -580,8 +600,8 @@ async function renderImage() {
   $('#wrap').style.width = state.zoom * 100 + '%';
   $('#zoomLbl').textContent = Math.round(state.zoom * 100) + '%';
   $('#hint').textContent = (p.layers && p.layers.length)
-    ? 'ضغط على أي سطر فالصورة باش تعدّلو. الصناديق الخضرا هي اللي تبدّلو.'
-    : 'ضغط على «استخرج النص» باش تبان الأسطر فوق الصورة وتقدر تعدّلها.';
+    ? 'Tap any line on the picture to edit it. Green boxes are the lines you changed.'
+    : 'Tap “Read text” to detect the lines on the picture, then edit or translate them.';
   renderOverlay();
 }
 
@@ -616,11 +636,11 @@ function placeInline(l) {
   const b = boxOf(l), sc = imgScale(), px = b.size * sc, k = px / 16;
   const inp = document.createElement('input');
   inp.type = 'text'; inp.className = 'inline'; inp.value = l.text; inp.dir = 'auto';
-  inp.setAttribute('aria-label', 'عدّل هاد السطر');
+  inp.setAttribute('aria-label', 'Edit this line');
   inp.style.cssText = `left:${b.x * sc}px;top:${b.y * sc}px;width:${b.w * sc / k}px;height:${b.h * sc / k}px;` +
     `font:${l.bold ? '700 ' : ''}16px ${FONTS[l.font]};transform:scale(${k});` +
     `background:${l._bg ? rgbCss(l._bg) : '#fff'};color:${l.color || (l._ink ? rgbCss(l._ink) : '#111')};` +
-    `text-align:${b.rtl ? 'right' : 'left'};`;
+    `text-align:${b.right ? 'right' : 'left'};`;
   inp.addEventListener('input', () => {
     l.text = inp.value;
     const nb = boxOf(l);
@@ -631,7 +651,7 @@ function placeInline(l) {
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
   ov.append(inp);
   const mv = document.createElement('button');
-  mv.type = 'button'; mv.className = 'mv'; mv.title = 'جرّ باش تحرّك السطر'; mv.setAttribute('aria-label', 'حرّك السطر'); mv.textContent = '✥';
+  mv.type = 'button'; mv.className = 'mv'; mv.title = 'Drag to move the line'; mv.setAttribute('aria-label', 'Move the line'); mv.textContent = '✥';
   mv.style.left = Math.max(0, b.x * sc - 2) + 'px'; mv.style.top = Math.max(0, b.y * sc - 30) + 'px';
   mv.addEventListener('pointerdown', e => startMove(e, l, mv, inp));
   ov.append(mv);
@@ -683,7 +703,7 @@ function syncFmt() {
   $('#fmBold').setAttribute('aria-pressed', !!l.bold);
   $('#fmFont').value = l.font;
   $('#fmColor').value = l.color || (l._ink ? rgbHex(l._ink) : '#111111');
-  $('#fmDel').title = l.kind === 'new' ? 'امسح هاد النص' : (l.del ? 'رجّع السطر' : 'امسح السطر من الصورة');
+  $('#fmDel').title = l.kind === 'new' ? 'Delete this text' : (l.del ? 'Bring the line back' : 'Erase this line from the picture');
   $('#fmDel').setAttribute('aria-label', $('#fmDel').title);
   $('#fmRevert').hidden = l.kind === 'new';
 }
@@ -699,7 +719,7 @@ function addText() {
   const p = cur(); if (!p) return;
   const stage = $('#stage'), wrap = $('#wrap'), sc = imgScale() || 1;
   const size = Math.round(Math.max(24, view.W * 0.035));
-  const text = 'نص جديد';
+  const text = 'New text';
   mctx.font = `${size}px ${FONTS.sans}`;
   const w = mctx.measureText(text).width + 4;
   const cx = (stage.scrollLeft + stage.clientWidth / 2 - wrap.offsetLeft) / sc;
@@ -713,9 +733,84 @@ function addText() {
   const inp = $('.inline', $('#overlay')); if (inp) inp.select();
 }
 
+/* ───────── translation to English (runs in the browser, nothing is uploaded) ───────── */
+const TR_MODELS = { ara: 'Xenova/opus-mt-ar-en', fra: 'Xenova/opus-mt-fr-en' };
+const TR_NAMES = { ara: 'Arabic', fra: 'French' };
+const tr = { lang: '', pipe: null, T: null, files: {} };
+
+async function getTranslator(lang) {
+  if (tr.pipe && tr.lang === lang) return tr.pipe;
+  if (!tr.T) tr.T = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2');
+  const T = tr.T;
+  T.env.allowLocalModels = false; T.env.useBrowserCache = true;
+  T.env.backends.onnx.wasm.numThreads = 1;
+  tr.files = {};
+  tr.pipe = await T.pipeline('translation', TR_MODELS[lang], {
+    progress_callback: m => {
+      if (m.status === 'progress' && m.total) {
+        tr.files[m.file] = { loaded: m.loaded, total: m.total };
+        let L = 0, Tt = 0;
+        for (const f of Object.values(tr.files)) { L += f.loaded; Tt += f.total; }
+        setProgress('Downloading the ' + TR_NAMES[lang] + ' to English model…', (L / 1048576).toFixed(0) + ' of ' + (Tt / 1048576).toFixed(0) + ' MB', Tt ? L / Tt * 0.5 : 0);
+      } else if (m.status === 'ready') setProgress('Starting the translator…', '', 0.5);
+    },
+  });
+  tr.lang = lang;
+  return tr.pipe;
+}
+
+function shouldTranslate(lang, t) {
+  if (/@|https?:|www\./i.test(t)) return false;
+  if (lang === 'ara') return hasArabic(t);
+  return /[A-Za-zÀ-ÿ]{3,}/.test(t) && !/^[\d\s+().\-\/]+$/.test(t);
+}
+
+async function translateCurrent() {
+  const p = cur(); if (!p || state.busy) return;
+  const lang = state.lang;
+  if (lang === 'eng') { toast('The text language is English already. Pick Arabic or French in “Text language” first.', 4500); return; }
+  const items = (p.layers || []).filter(l => l.kind === 'ocr' && !l.del && l.text.trim() && shouldTranslate(lang, l.text));
+  if (!items.length) { toast('No lines to translate. Tap “Read text” first (with the right text language).', 4500); return; }
+  let first = true;
+  try { first = !localStorage.getItem('ds.tr.' + lang); } catch (e) { /* ignore */ }
+  if (first && !(await ask('Download the translator?', 'First time only: the ' + TR_NAMES[lang] + ' to English model (about 100 MB) is downloaded and saved in your browser. After that it works without internet and nothing you scan leaves your phone.', 'Download and translate'))) return;
+  state.busy = true; setBusy(true);
+  showProgress('Preparing the translator…', '', 0.02);
+  try {
+    const pipe = await getTranslator(lang);
+    try { localStorage.setItem('ds.tr.' + lang, '1'); } catch (e) { /* ignore */ }
+    let done = 0;
+    for (const l of items) {
+      setProgress('Translating…', (done + 1) + ' of ' + items.length, 0.5 + 0.5 * done / items.length);
+      await sleep(0);
+      const out = await pipe(l.text, { num_beams: 1, max_new_tokens: 200 });
+      const t = ((out && out[0] && out[0].translation_text) || '').trim();
+      if (t) {
+        l.text = t; l.size = null; l._auto = 0;
+        const size = layerSize(l);               // keep the translation inside the old line's width
+        mctx.font = `${l.bold ? '700 ' : ''}${size}px ${FONTS[l.font]}`;
+        const tw = mctx.measureText(t).width;
+        if (tw > l.w * 1.08) l.size = Math.max(size * 0.55, size * l.w * 1.08 / tw);
+      }
+      done++;
+    }
+    p.text = textFromLayers(p);
+    persistPage(p);
+    state.sel = null;
+    renderText(); renderImage();
+    toast('Translated ' + done + (done === 1 ? ' line' : ' lines') + '. Tap any line to fix a translation.', 5000);
+  } catch (e) {
+    console.error(e);
+    tr.pipe = null;
+    toast('Translation failed: ' + (e && e.message ? e.message : e) + '. It needs an internet connection the first time, and does not work inside the claude.ai preview.', 8000);
+  } finally {
+    state.busy = false; setBusy(false); hideProgress();
+  }
+}
+
 async function resetEdits() {
-  const p = cur(); if (!p || !(p.layers || []).some(isChanged)) { toast('ما كاين حتى تعديل'); return; }
-  if (!(await ask('نرجّع الصورة كيف كانت؟', 'كاع التعديلات اللي درتي على الصورة غيتمسحو.', 'رجّع الأصل'))) return;
+  const p = cur(); if (!p || !(p.layers || []).some(isChanged)) { toast('Nothing to reset'); return; }
+  if (!(await ask('Reset the picture?', 'All edits you made on this picture will be removed.', 'Reset'))) return;
   p.layers = p.layers.filter(l => l.kind !== 'new');
   p.layers.forEach(revertLayer);
   state.sel = null; schedulePersist(p); renderImage();
@@ -738,16 +833,16 @@ function renderText() {
   ed.value = p.text;
   ed.style.fontSize = state.fontSize + 'px';
   ed.dir = state.dir;
-  $('#btnDir').textContent = '⇄ ' + ({ auto: 'تلقائي', rtl: 'يمين', ltr: 'يسار' })[state.dir];
-  $('#ocrLabel').textContent = $('#ocrLabel2').textContent = p.ocr === 'done' ? 'أعد القراءة' : 'استخرج النص';
+  $('#btnDir').textContent = '⇄ ' + ({ auto: 'Auto', rtl: 'Right to left', ltr: 'Left to right' })[state.dir];
+  $('#ocrLabel').textContent = $('#ocrLabel2').textContent = p.ocr === 'done' ? 'Read again' : 'Read text';
   updateStats();
 }
 
 function updateStats() {
   const p = cur(); if (!p) return;
   const words = (p.text.match(/\S+/g) || []).length;
-  $('#stWords').textContent = words + ' كلمة';
-  $('#stConf').textContent = p.conf != null ? 'دقة القراءة تقريباً ' + p.conf + '%' : '';
+  $('#stWords').textContent = words + (words === 1 ? ' word' : ' words');
+  $('#stConf').textContent = p.conf != null ? 'Reading accuracy about ' + p.conf + '%' : '';
 }
 
 function flushEditor() {
@@ -776,7 +871,7 @@ function findNext() {
   const total = text.split(needle).length - 1;
   let i = text.indexOf(needle, ed.selectionEnd);
   if (i < 0) i = text.indexOf(needle);
-  $('#findCount').textContent = total ? total + ' نتيجة' : 'ما لقيت والو';
+  $('#findCount').textContent = total ? total + (total === 1 ? ' match' : ' matches') : 'No match';
   if (i >= 0) { ed.focus(); ed.setSelectionRange(i, i + q.length); }
 }
 function replaceAll() {
@@ -784,18 +879,18 @@ function replaceAll() {
   if (!q) return;
   const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
   const n = (ed.value.match(re) || []).length;
-  if (!n) { $('#findCount').textContent = 'ما لقيت والو'; return; }
+  if (!n) { $('#findCount').textContent = 'No match'; return; }
   setEditorText(ed.value.replace(re, () => r));
-  $('#findCount').textContent = 'تبدّلو ' + n;
+  $('#findCount').textContent = 'Replaced ' + n;
 }
 
 async function copyText() {
   const t = $('#editor').value;
-  if (!t) { toast('ما كاين حتى نص باش ننسخو'); return; }
-  try { await navigator.clipboard.writeText(t); toast('تنسخ النص'); }
+  if (!t) { toast('There is no text to copy'); return; }
+  try { await navigator.clipboard.writeText(t); toast('Text copied'); }
   catch (e) {
     const ed = $('#editor'); ed.focus(); ed.select();
-    try { document.execCommand('copy'); toast('تنسخ النص'); } catch (e2) { toast('ما قدرتش ننسخ. حدّد النص ونسخو بيدك.'); }
+    try { document.execCommand('copy'); toast('Text copied'); } catch (e2) { toast('Could not copy. Select the text and copy it by hand.'); }
   }
 }
 
@@ -825,8 +920,8 @@ async function getWorker(lang) {
     logger: m => {
       if (m.status === 'recognizing text') {
         setProgress(ocrCtx.label, Math.round(m.progress * 100) + '%', (ocrCtx.i + m.progress) / ocrCtx.n);
-      } else if (/core/.test(m.status)) setProgress('كنحمّل محرك القراءة…', '', 0.05);
-      else if (/language|traineddata/.test(m.status)) setProgress('كنحمّل اللغة…', '', 0.05 + 0.1 * (m.progress || 0));
+      } else if (/core/.test(m.status)) setProgress('Loading the reading engine…', '', 0.05);
+      else if (/language|traineddata/.test(m.status)) setProgress('Loading the language…', '', 0.05 + 0.1 * (m.progress || 0));
     },
   });
   try { await w.setParameters({ preserve_interword_spaces: '1' }); } catch (e) { /* optional */ }
@@ -843,18 +938,18 @@ async function runOcr(indices) {
   flushEditor();
   const targets = indices.map(i => state.pages[i]);
   if (targets.some(p => p.ocr === 'done' && p.text.trim())) {
-    const ok = await ask('نعاود نقرا النص؟', 'النص الحالي (مع التعديلات ديالك) غيتعوّض بنص جديد.', 'عاود القراءة');
+    const ok = await ask('Read the text again?', 'The current text (with your edits) will be replaced.', 'Read again');
     if (!ok) return;
   }
   state.busy = true; setBusy(true);
-  showProgress('كنحمّل محرك القراءة…', 'أول مرة كياخد شوية', 0.02);
+  showProgress('Loading the reading engine…', 'The first time takes a moment', 0.02);
   try {
     const w = await getWorker(state.lang);
     ocrCtx.n = targets.length;
     for (let k = 0; k < targets.length; k++) {
       const p = targets[k];
       ocrCtx.i = k;
-      ocrCtx.label = targets.length > 1 ? `كنقرا الصفحة ${state.pages.indexOf(p) + 1} (${k + 1}/${targets.length})` : 'كنقرا النص…';
+      ocrCtx.label = targets.length > 1 ? `Reading page ${state.pages.indexOf(p) + 1} (${k + 1}/${targets.length})` : 'Reading the text…';
       setProgress(ocrCtx.label, '', k / targets.length);
       const c = await getProcessed(p, 'doc');   // same size as the picture, cleaner for reading
       const { data } = await w.recognize(c, {}, { text: true, blocks: true });
@@ -866,18 +961,18 @@ async function runOcr(indices) {
       if (p === cur()) { state.sel = null; renderText(); renderImage(); }
     }
     renderStrip();
-    if (targets.length === 1 && !targets[0].text) toast('ما لقيت حتى نص. جرّب فلتر آخر ولا لغة أخرى.', 4200);
-    else { toast('تقرا النص. ضغط على أي سطر فالصورة باش تعدّلو.', 4000); setTab('img'); }
+    if (targets.length === 1 && !targets[0].text) toast('No text found. Try another filter or language.', 4200);
+    else { toast('Text read. Tap any line on the picture to edit it.', 4000); setTab('img'); }
   } catch (e) {
     console.error(e);
     try { if (worker) await worker.terminate(); } catch (e2) { /* ignore */ }
     worker = null;
-    toast('وقع مشكل فالقراءة: ' + (e && e.message ? e.message : e), 6000);
+    toast('Reading failed: ' + (e && e.message ? e.message : e), 6000);
   } finally {
     state.busy = false; setBusy(false); hideProgress();
   }
 }
-function setBusy(b) { $$('#btnOcr, #btnOcr2, #btnOcrAll, #btnExport').forEach(x => x.disabled = b); }
+function setBusy(b) { $$('#btnOcr, #btnOcr2, #btnOcrAll, #btnExport, #btnTranslate').forEach(x => x.disabled = b); }
 
 function setTab(t) { state.tab = t; renderTabs(); saveSettings(); }
 
@@ -980,17 +1075,17 @@ let downloadsCap = null;
 
 async function saveFile(name, blob) {
   if (downloadsCap) {
-    try { await downloadsCap.save({ filename: name, data: blob }); toast('تسجّل الملف: ' + name, 3500); return true; }
+    try { await downloadsCap.save({ filename: name, data: blob }); toast('Saved: ' + name, 3500); return true; }
     catch (e) {
-      if (e && e.code === 'declined') { toast('لغيتي التنزيل'); return false; }
-      if (e && e.code === 'host_unavailable') { toast('هاد التطبيق ما كيقدرش يسجّل الملفات. حل الرابط فـ Chrome.', 6000); return false; }
+      if (e && e.code === 'declined') { toast('Download cancelled'); return false; }
+      if (e && e.code === 'host_unavailable') { toast('This app cannot save files here. Open the link in a browser.', 6000); return false; }
       // otherwise fall through to the plain download
     }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-  toast('تنزّل الملف: ' + name, 3500);
+  toast('Downloaded: ' + name, 3500);
   return true;
 }
 
@@ -1016,7 +1111,7 @@ function syncExportUi() {
   $('#optScope').hidden = state.pages.length < 2 || exp.fmt === 'img';
   const empty = needText ? list.filter(p => !p.text.trim()).map(p => state.pages.indexOf(p) + 1) : [];
   const w = $('#exWarn');
-  if (empty.length) { w.hidden = false; w.textContent = 'الصفحة ' + empty.join('، ') + ' ما فيهاش نص. دير «استخرج النص» قبل.'; }
+  if (empty.length) { w.hidden = false; w.textContent = (empty.length > 1 ? 'Pages ' : 'Page ') + empty.join(', ') + ' have no text. Tap “Read text” first.'; }
   else w.hidden = true;
 }
 const exportPages = () => (exp.scope === 'cur' || exp.fmt === 'img') ? [cur()] : state.pages.slice();
@@ -1024,7 +1119,7 @@ const exportPages = () => (exp.scope === 'cur' || exp.fmt === 'img') ? [cur()] :
 async function buildScanPdf(pages) {
   const { jsPDF } = window.jspdf; let doc = null;
   for (let i = 0; i < pages.length; i++) {
-    setProgress('كنصاوب PDF…', `الصفحة ${i + 1} من ${pages.length}`, i / pages.length);
+    setProgress('Building the PDF…', `Page ${i + 1} of ${pages.length}`, i / pages.length);
     const c = await renderResult(pages[i]);
     const land = c.width > c.height;
     const fmt = land ? [842, 595] : [595, 842];
@@ -1056,7 +1151,7 @@ async function buildTextPdf(pages) {
     doc.addImage(pg.c.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 595.28, 841.89);
   };
   for (let pi = 0; pi < pages.length; pi++) {
-    setProgress('كنصاوب PDF…', `الصفحة ${pi + 1} من ${pages.length}`, pi / pages.length);
+    setProgress('Building the PDF…', `Page ${pi + 1} of ${pages.length}`, pi / pages.length);
     let pg = newPage();
     const lines = pages[pi].text.replace(/\r/g, '').split('\n');
     for (const line of lines) {
@@ -1127,7 +1222,7 @@ function buildXlsx(pages) {
   return new Blob([arr], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 function buildTxt(pages) {
-  const body = pages.map((p, i) => (pages.length > 1 ? `--- صفحة ${state.pages.indexOf(p) + 1} ---\n` : '') + p.text).join('\n\n');
+  const body = pages.map((p, i) => (pages.length > 1 ? `--- Page ${state.pages.indexOf(p) + 1} ---\n` : '') + p.text).join('\n\n');
   return new Blob(['\ufeff' + body], { type: 'text/plain;charset=utf-8' });
 }
 
@@ -1138,7 +1233,7 @@ async function doExport() {
   const name = ($('#fname').value.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'scan') + '.' + EXT[exp.fmt];
   $('#exportModal').hidden = true;
   state.busy = true; setBusy(true);
-  showProgress('كنصاوب الملف…', '', 0.05);
+  showProgress('Building the file…', '', 0.05);
   let blob;
   try {
     if (exp.fmt === 'img') blob = await canvasToBlob(await renderResult(pages[0]), 'image/jpeg', 0.93);
@@ -1148,7 +1243,7 @@ async function doExport() {
     else if (exp.fmt === 'xlsx') blob = buildXlsx(pages);
     else blob = buildTxt(pages);
   } catch (e) {
-    console.error(e); toast('ما قدرتش نصاوب الملف: ' + (e && e.message || e), 6000);
+    console.error(e); toast('Could not build the file: ' + (e && e.message || e), 6000);
     blob = null;
   } finally { state.busy = false; setBusy(false); hideProgress(); }
   if (blob) await saveFile(name, blob);
@@ -1177,10 +1272,11 @@ function init() {
   $('#btnRotL').onclick = () => rotate(-1);
   $('#btnRotR').onclick = () => rotate(1);
   $('#btnCrop').onclick = openCrop;
-  $('#btnDel').onclick = deletePage;
+  $('#btnDel').onclick = () => deletePage();
   initCrop();
 
   $('#btnAddText').onclick = addText;
+  $('#btnTranslate').onclick = translateCurrent;
   $('#btnBoxes').onclick = () => { state.showBoxes = !state.showBoxes; $('#btnBoxes').setAttribute('aria-pressed', state.showBoxes); renderOverlay(); };
   $('#btnZoomIn').onclick = () => setZoom(state.zoom + (state.zoom < 2 ? 0.5 : 1));
   $('#btnZoomOut').onclick = () => setZoom(state.zoom - (state.zoom <= 2 ? 0.5 : 1));
@@ -1201,9 +1297,9 @@ function init() {
   $('#btnFromImg').onclick = async () => {
     const p = cur(); if (!p) return;
     const t = textFromLayers(p);
-    if (!t) { toast('ما كاين حتى سطر فالصورة. دير «استخرج النص» قبل.'); return; }
-    if ($('#editor').value.trim() && !(await ask('نعوّض النص؟', 'النص اللي فهاد الخانة غيتعوّض بالنص اللي فالصورة المعدّلة.', 'عوّض'))) return;
-    setEditorText(t); toast('تحدّث النص من الصورة');
+    if (!t) { toast('There are no lines on the picture. Tap “Read text” first.'); return; }
+    if ($('#editor').value.trim() && !(await ask('Replace the text?', 'The text in this box will be replaced by the text on the edited picture.', 'Replace'))) return;
+    setEditorText(t); toast('Text updated from the picture');
   };
 
   $('#btnOcr').onclick = $('#btnOcr2').onclick = () => runOcr([state.cur]);
@@ -1223,7 +1319,7 @@ function init() {
   $('#btnRepAll').onclick = replaceAll;
   $('#btnJoin').onclick = () => {
     const ed = $('#editor'); if (!ed.value.trim()) return;
-    setEditorText(joinLines(ed.value)); toast('تلمّو الأسطر. تقدر ترجع بـ Ctrl+Z', 3200);
+    setEditorText(joinLines(ed.value)); toast('Lines joined. Press Ctrl+Z to undo.', 3200);
   };
   $('#btnFontUp').onclick = () => { state.fontSize = clamp(state.fontSize + 2, 12, 36); renderText(); saveSettings(); };
   $('#btnFontDn').onclick = () => { state.fontSize = clamp(state.fontSize - 2, 12, 36); renderText(); saveSettings(); };

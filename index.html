@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>سكانير الوثائق</title>
+<title>Doc Scanner</title>
 <meta name="claude:search" content="Document scanner web app in Arabic (Moroccan Darija). Take a photo of a paper or pick images, clean them up (crop, rotate, black and white), read the text with OCR in French, English or Arabic, edit the text, then export to PDF, Word, Excel or TXT. Works like CamScanner or Adobe Scan, with a mobile-first layout.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -36,20 +36,20 @@
     <div class="brand">
       <span class="mark" aria-hidden="true"><svg width="26" height="26"><use href="#i-scan"/></svg></span>
       <div>
-        <h1>سكانير الوثائق</h1>
-        <p>صوّر الورقة، اقرا النص، عدّل، وصدّر</p>
+        <h1>Doc Scanner</h1>
+        <p>Scan, read, edit on the picture, translate, export</p>
       </div>
     </div>
     <div class="top-actions">
       <label class="lang" for="lang">
-        <span>لغة النص</span>
+        <span>Text language</span>
         <select id="lang">
           <option value="fra">Français</option>
           <option value="eng">English</option>
-          <option value="ara">العربية</option>
+          <option value="ara">العربية (Arabic)</option>
         </select>
       </label>
-      <button class="btn ghost sm" id="btnNew" type="button" title="مستند جديد"><svg width="18" height="18"><use href="#i-new"/></svg><span class="hide-sm">مستند جديد</span></button>
+      <button class="btn ghost sm" id="btnNew" type="button" title="New document"><svg width="18" height="18"><use href="#i-new"/></svg><span class="hide-sm">New document</span></button>
     </div>
   </header>
 
@@ -59,105 +59,106 @@
         <i></i><i></i><i></i><i></i><i class="short"></i>
         <b class="c tl"></b><b class="c tr"></b><b class="c bl"></b><b class="c br"></b>
       </div>
-      <h2>بدا بصورة ديال ورقة</h2>
-      <p>صوّر الورقة بالتيليفون ولا اختار صورة من المعرض. من بعد التطبيق كيقرا الأسطر وانتا تعدّلها مباشرة فوق الصورة.</p>
+      <h2>Start with a photo of a document</h2>
+      <p>Take a photo with your phone or pick a picture from your gallery. The app reads each line, and you edit it right on the picture.</p>
       <div class="empty-actions">
-        <button class="btn primary lg" type="button" data-act="cam"><svg width="22" height="22"><use href="#i-camera"/></svg>صوّر بالكاميرا</button>
-        <button class="btn lg" type="button" data-act="gal"><svg width="22" height="22"><use href="#i-image"/></svg>اختار من المعرض</button>
+        <button class="btn primary lg" type="button" data-act="cam"><svg width="22" height="22"><use href="#i-camera"/></svg>Take a photo</button>
+        <button class="btn lg" type="button" data-act="gal"><svg width="22" height="22"><use href="#i-image"/></svg>Choose from gallery</button>
       </div>
       <ol class="steps">
-        <li><b>1</b>صوّر</li>
-        <li><b>2</b>استخرج النص</li>
-        <li><b>3</b>عدّل فوق الصورة</li>
-        <li><b>4</b>PDF / Word / Excel</li>
+        <li><b>1</b>Capture</li>
+        <li><b>2</b>Read text</li>
+        <li><b>3</b>Edit or translate</li>
+        <li><b>4</b>Export PDF, Word, Excel</li>
       </ol>
     </div>
   </section>
 
   <main id="work" hidden>
-    <div class="strip" id="strip" aria-label="الصفحات"></div>
+    <div class="strip" id="strip" aria-label="Pages"></div>
 
     <div class="tabs" role="tablist" id="tabs">
-      <button role="tab" id="tabImg" aria-selected="true" type="button">الصورة</button>
-      <button role="tab" id="tabTxt" aria-selected="false" type="button">النص</button>
+      <button role="tab" id="tabImg" aria-selected="true" type="button">Image</button>
+      <button role="tab" id="tabTxt" aria-selected="false" type="button">Text</button>
     </div>
 
     <div class="panes">
-      <section class="pane" id="paneImg" aria-label="الصورة">
+      <section class="pane" id="paneImg" aria-label="Image">
         <div class="toolbar">
-          <div class="seg" id="filters" role="group" aria-label="الفلتر">
-            <button type="button" data-f="doc" aria-pressed="true">وثيقة</button>
-            <button type="button" data-f="gray" aria-pressed="false">رمادي</button>
-            <button type="button" data-f="bw" aria-pressed="false">أبيض وأسود</button>
-            <button type="button" data-f="orig" aria-pressed="false">الأصل</button>
+          <div class="seg" id="filters" role="group" aria-label="Filter">
+            <button type="button" data-f="doc" aria-pressed="true">Document</button>
+            <button type="button" data-f="gray" aria-pressed="false">Gray</button>
+            <button type="button" data-f="bw" aria-pressed="false">B &amp; W</button>
+            <button type="button" data-f="orig" aria-pressed="false">Original</button>
           </div>
           <div class="icons">
-            <button class="ibtn" type="button" id="btnRotL" title="دور لليسار" aria-label="دور لليسار"><svg width="20" height="20"><use href="#i-rotl"/></svg></button>
-            <button class="ibtn" type="button" id="btnRotR" title="دور لليمين" aria-label="دور لليمين"><svg width="20" height="20"><use href="#i-rotr"/></svg></button>
-            <button class="ibtn" type="button" id="btnCrop" title="قصّ" aria-label="قصّ"><svg width="20" height="20"><use href="#i-crop"/></svg></button>
-            <button class="ibtn danger" type="button" id="btnDel" title="مسح الصفحة" aria-label="مسح الصفحة"><svg width="20" height="20"><use href="#i-trash"/></svg></button>
+            <button class="ibtn" type="button" id="btnRotL" title="Rotate left" aria-label="Rotate left"><svg width="20" height="20"><use href="#i-rotl"/></svg></button>
+            <button class="ibtn" type="button" id="btnRotR" title="Rotate right" aria-label="Rotate right"><svg width="20" height="20"><use href="#i-rotr"/></svg></button>
+            <button class="ibtn" type="button" id="btnCrop" title="Crop" aria-label="Crop"><svg width="20" height="20"><use href="#i-crop"/></svg></button>
+            <button class="ibtn danger" type="button" id="btnDel" title="Delete page" aria-label="Delete page"><svg width="20" height="20"><use href="#i-trash"/></svg></button>
           </div>
         </div>
         <div class="toolbar tools2">
-          <button class="btn sm" type="button" id="btnAddText"><svg width="18" height="18"><use href="#i-plus"/></svg>زيد نص</button>
-          <button class="btn sm" type="button" id="btnBoxes" aria-pressed="true">الصناديق</button>
-          <div class="zoom" role="group" aria-label="التكبير">
-            <button class="ibtn txt" type="button" id="btnZoomOut" aria-label="صغّر">−</button>
+          <button class="btn sm primary" type="button" id="btnTranslate">Translate to English</button>
+          <button class="btn sm" type="button" id="btnAddText"><svg width="18" height="18"><use href="#i-plus"/></svg>Add text</button>
+          <button class="btn sm" type="button" id="btnBoxes" aria-pressed="true">Boxes</button>
+          <div class="zoom" role="group" aria-label="Zoom">
+            <button class="ibtn txt" type="button" id="btnZoomOut" aria-label="Zoom out">−</button>
             <span id="zoomLbl">100%</span>
-            <button class="ibtn txt" type="button" id="btnZoomIn" aria-label="كبّر">+</button>
+            <button class="ibtn txt" type="button" id="btnZoomIn" aria-label="Zoom in">+</button>
           </div>
-          <button class="btn sm ghost" type="button" id="btnResetEdits">رجّع الأصل</button>
+          <button class="btn sm ghost" type="button" id="btnResetEdits">Reset edits</button>
         </div>
         <p class="hint" id="hint"></p>
         <div class="fmtbar" id="fmtbar" hidden>
-          <button class="ibtn txt" type="button" id="fmSizeDn" aria-label="صغّر الخط">أ−</button>
-          <button class="ibtn txt" type="button" id="fmSizeUp" aria-label="كبّر الخط">أ+</button>
-          <button class="ibtn txt" type="button" id="fmBold" aria-pressed="false" aria-label="غليظ"><b>B</b></button>
-          <input type="color" id="fmColor" aria-label="اللون">
-          <select id="fmFont" aria-label="نوع الخط"><option value="sans">Sans</option><option value="serif">Serif</option><option value="mono">Mono</option></select>
+          <button class="ibtn txt" type="button" id="fmSizeDn" aria-label="Smaller text">A−</button>
+          <button class="ibtn txt" type="button" id="fmSizeUp" aria-label="Larger text">A+</button>
+          <button class="ibtn txt" type="button" id="fmBold" aria-pressed="false" aria-label="Bold"><b>B</b></button>
+          <input type="color" id="fmColor" aria-label="Color">
+          <select id="fmFont" aria-label="Font"><option value="sans">Sans</option><option value="serif">Serif</option><option value="mono">Mono</option></select>
           <button class="ibtn" type="button" id="fmDel"><svg width="20" height="20"><use href="#i-trash"/></svg></button>
-          <button class="ibtn txt" type="button" id="fmRevert">رجّع</button>
-          <button class="btn sm primary" type="button" id="fmDone">تمّ</button>
+          <button class="ibtn txt" type="button" id="fmRevert">Revert</button>
+          <button class="btn sm primary" type="button" id="fmDone">Done</button>
         </div>
         <div class="stage" id="stage"><div class="wrap" id="wrap"><canvas id="preview"></canvas><div class="overlay" id="overlay"></div></div></div>
         <div class="cta">
-          <button class="btn primary lg" type="button" id="btnOcr2"><svg width="22" height="22"><use href="#i-scan"/></svg><span id="ocrLabel2">استخرج النص</span></button>
+          <button class="btn primary lg" type="button" id="btnOcr2"><svg width="22" height="22"><use href="#i-scan"/></svg><span id="ocrLabel2">Read text</span></button>
         </div>
       </section>
 
-      <section class="pane" id="paneTxt" aria-label="النص">
+      <section class="pane" id="paneTxt" aria-label="Text">
         <div class="toolbar">
-          <button class="btn primary" type="button" id="btnOcr"><svg width="20" height="20"><use href="#i-scan"/></svg><span id="ocrLabel">استخرج النص</span></button>
-          <button class="btn" type="button" id="btnOcrAll" hidden>كاع الصفحات</button>
+          <button class="btn primary" type="button" id="btnOcr"><svg width="20" height="20"><use href="#i-scan"/></svg><span id="ocrLabel">Read text</span></button>
+          <button class="btn" type="button" id="btnOcrAll" hidden>All pages</button>
           <div class="icons">
-            <button class="ibtn" type="button" id="btnFind" title="لقا وبدّل" aria-label="لقا وبدّل" aria-pressed="false"><svg width="20" height="20"><use href="#i-search"/></svg></button>
-            <button class="ibtn" type="button" id="btnJoin" title="لمّ الأسطر فـ فقرات" aria-label="لمّ الأسطر فـ فقرات"><svg width="20" height="20"><use href="#i-lines"/></svg></button>
-            <button class="ibtn txt" type="button" id="btnFromImg" title="خذ النص من الصورة المعدّلة">من الصورة</button>
-            <button class="ibtn txt" type="button" id="btnFontDn" title="صغّر الخط" aria-label="صغّر الخط">أ−</button>
-            <button class="ibtn txt" type="button" id="btnFontUp" title="كبّر الخط" aria-label="كبّر الخط">أ+</button>
-            <button class="ibtn txt" type="button" id="btnDir" title="اتجاه الكتابة" aria-label="اتجاه الكتابة">⇄ تلقائي</button>
-            <button class="ibtn" type="button" id="btnCopy" title="نسخ" aria-label="نسخ"><svg width="20" height="20"><use href="#i-copy"/></svg></button>
+            <button class="ibtn" type="button" id="btnFind" title="Find and replace" aria-label="Find and replace" aria-pressed="false"><svg width="20" height="20"><use href="#i-search"/></svg></button>
+            <button class="ibtn" type="button" id="btnJoin" title="Join lines into paragraphs" aria-label="Join lines into paragraphs"><svg width="20" height="20"><use href="#i-lines"/></svg></button>
+            <button class="ibtn txt" type="button" id="btnFromImg" title="Take the text from the edited picture">From picture</button>
+            <button class="ibtn txt" type="button" id="btnFontDn" title="Smaller font" aria-label="Smaller font">A−</button>
+            <button class="ibtn txt" type="button" id="btnFontUp" title="Larger font" aria-label="Larger font">A+</button>
+            <button class="ibtn txt" type="button" id="btnDir" title="Text direction" aria-label="Text direction">⇄ Auto</button>
+            <button class="ibtn" type="button" id="btnCopy" title="Copy" aria-label="Copy"><svg width="20" height="20"><use href="#i-copy"/></svg></button>
           </div>
         </div>
 
         <div class="find" id="findBar" hidden>
-          <input id="findIn" type="text" placeholder="لقا" autocomplete="off">
-          <input id="repIn" type="text" placeholder="بدّلو بـ" autocomplete="off">
-          <button class="btn sm" type="button" id="btnFindNext">التالي</button>
-          <button class="btn sm" type="button" id="btnRepAll">بدّل الكل</button>
+          <input id="findIn" type="text" placeholder="Find" autocomplete="off">
+          <input id="repIn" type="text" placeholder="Replace with" autocomplete="off">
+          <button class="btn sm" type="button" id="btnFindNext">Next</button>
+          <button class="btn sm" type="button" id="btnRepAll">Replace all</button>
           <span class="find-count" id="findCount" aria-live="polite"></span>
         </div>
 
-        <textarea id="editor" spellcheck="false" dir="auto" placeholder="النص غيبان هنا من بعد ما تضغط على «استخرج النص». يمكن ليك تكتب وتمسح فيه بحرية."></textarea>
-        <div class="statusbar"><span id="stWords">0 كلمة</span><span id="stConf"></span></div>
+        <textarea id="editor" spellcheck="false" dir="auto" placeholder="The text appears here after you tap “Read text”. You can type and delete freely."></textarea>
+        <div class="statusbar"><span id="stWords">0 words</span><span id="stConf"></span></div>
       </section>
     </div>
   </main>
 
-  <nav class="dock" id="dock" aria-label="الأوامر">
-    <button class="dock-btn" type="button" data-act="cam"><svg width="22" height="22"><use href="#i-camera"/></svg><span>صوّر</span></button>
-    <button class="dock-btn" type="button" data-act="gal"><svg width="22" height="22"><use href="#i-image"/></svg><span>معرض</span></button>
-    <button class="dock-btn main" type="button" id="btnExport"><svg width="22" height="22"><use href="#i-download"/></svg><span>صدّر</span></button>
+  <nav class="dock" id="dock" aria-label="Actions">
+    <button class="dock-btn" type="button" data-act="cam"><svg width="22" height="22"><use href="#i-camera"/></svg><span>Capture</span></button>
+    <button class="dock-btn" type="button" data-act="gal"><svg width="22" height="22"><use href="#i-image"/></svg><span>Gallery</span></button>
+    <button class="dock-btn main" type="button" id="btnExport"><svg width="22" height="22"><use href="#i-download"/></svg><span>Export</span></button>
   </nav>
 </div>
 
@@ -174,40 +175,40 @@
 
 <div class="modal" id="exportModal" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="exTitle">
-    <div class="sheet-head"><h3 id="exTitle">صدّر</h3><button class="ibtn" type="button" data-close aria-label="سدّ"><svg width="20" height="20"><use href="#i-close"/></svg></button></div>
-    <div class="formats" id="formats" role="radiogroup" aria-label="الصيغة">
-      <button type="button" role="radio" aria-checked="true" data-fmt="pdf-scan"><b>PDF</b><span>الصورة مع تعديلاتك</span></button>
-      <button type="button" role="radio" aria-checked="false" data-fmt="img"><b>JPG</b><span>الصورة المعدّلة</span></button>
-      <button type="button" role="radio" aria-checked="false" data-fmt="pdf-text"><b>PDF</b><span>غير النص (صفحة نص)</span></button>
-      <button type="button" role="radio" aria-checked="false" data-fmt="docx"><b>Word</b><span>.docx يتعدّل</span></button>
-      <button type="button" role="radio" aria-checked="false" data-fmt="xlsx"><b>Excel</b><span>.xlsx جدول</span></button>
-      <button type="button" role="radio" aria-checked="false" data-fmt="txt"><b>TXT</b><span>نص عادي</span></button>
+    <div class="sheet-head"><h3 id="exTitle">Export</h3><button class="ibtn" type="button" data-close aria-label="Close"><svg width="20" height="20"><use href="#i-close"/></svg></button></div>
+    <div class="formats" id="formats" role="radiogroup" aria-label="Format">
+      <button type="button" role="radio" aria-checked="true" data-fmt="pdf-scan"><b>PDF</b><span>Picture with your edits</span></button>
+      <button type="button" role="radio" aria-checked="false" data-fmt="img"><b>JPG</b><span>Edited picture</span></button>
+      <button type="button" role="radio" aria-checked="false" data-fmt="pdf-text"><b>PDF</b><span>Text only</span></button>
+      <button type="button" role="radio" aria-checked="false" data-fmt="docx"><b>Word</b><span>.docx, editable</span></button>
+      <button type="button" role="radio" aria-checked="false" data-fmt="xlsx"><b>Excel</b><span>.xlsx, table</span></button>
+      <button type="button" role="radio" aria-checked="false" data-fmt="txt"><b>TXT</b><span>Plain text</span></button>
     </div>
     <div class="opts">
       <div class="opt" id="optScope">
-        <span class="opt-l">شنو نصدّر</span>
+        <span class="opt-l">What to export</span>
         <div class="seg" id="scope" role="group">
-          <button type="button" data-s="cur" aria-pressed="false">هاد الصفحة</button>
-          <button type="button" data-s="all" aria-pressed="true">كاع الصفحات</button>
+          <button type="button" data-s="cur" aria-pressed="false">This page</button>
+          <button type="button" data-s="all" aria-pressed="true">All pages</button>
         </div>
       </div>
       <div class="opt" id="optXlsx" hidden>
-        <span class="opt-l">كيفاش نقسّم الخلايا</span>
+        <span class="opt-l">How to split cells</span>
         <select id="xlsxMode">
-          <option value="multi">بالمسافات الكبيرة أو Tab (جداول)</option>
-          <option value="word">كل كلمة فخلية</option>
-          <option value="line">كل سطر فخلية</option>
+          <option value="multi">By wide gaps or tabs (tables)</option>
+          <option value="word">One cell per word</option>
+          <option value="line">One cell per line</option>
         </select>
       </div>
       <div class="opt">
-        <label class="opt-l" for="fname">سمية الملف</label>
+        <label class="opt-l" for="fname">File name</label>
         <input id="fname" type="text" autocomplete="off">
       </div>
     </div>
     <p class="warn" id="exWarn" hidden></p>
     <div class="sheet-foot">
-      <button class="btn" type="button" data-close>إلغاء</button>
-      <button class="btn primary" type="button" id="btnDoExport"><svg width="20" height="20"><use href="#i-download"/></svg>نزّل الملف</button>
+      <button class="btn" type="button" data-close>Cancel</button>
+      <button class="btn primary" type="button" id="btnDoExport"><svg width="20" height="20"><use href="#i-download"/></svg>Download file</button>
     </div>
   </div>
 </div>
@@ -216,10 +217,10 @@
   <div class="crop">
     <div class="crop-stage" id="cropStage"><canvas id="cropCv"></canvas></div>
     <div class="crop-foot">
-      <span>جرّ الحواف باش تحدّد المنطقة</span>
+      <span>Drag the edges to choose the area</span>
       <div>
-        <button class="btn" type="button" id="cropCancel">إلغاء</button>
-        <button class="btn primary" type="button" id="cropOk">طبّق القصّ</button>
+        <button class="btn" type="button" id="cropCancel">Cancel</button>
+        <button class="btn primary" type="button" id="cropOk">Apply crop</button>
       </div>
     </div>
   </div>
@@ -230,8 +231,8 @@
     <h3 id="askTitle"></h3>
     <p id="askMsg"></p>
     <div class="sheet-foot">
-      <button class="btn" type="button" id="askNo">إلغاء</button>
-      <button class="btn primary" type="button" id="askYes">موافق</button>
+      <button class="btn" type="button" id="askNo">Cancel</button>
+      <button class="btn primary" type="button" id="askYes">OK</button>
     </div>
   </div>
 </div>
