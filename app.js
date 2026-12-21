@@ -16,6 +16,9 @@ const state = {
   fontSize: 18,
   dir: 'auto',
   tab: 'img',
+  zoom: 1,
+  sel: null,
+  showBoxes: true,
 };
 let seq = 0;
 let toastTimer = 0;
@@ -65,7 +68,7 @@ async function dbDo(mode, fn) {
     });
   } catch (e) { return null; }
 }
-const persistPage = p => dbDo('readwrite', s => s.put({ id: p.id, n: p.n, src: p.src, thumb: p.thumb, filter: p.filter, text: p.text, conf: p.conf, ocr: p.ocr }));
+const persistPage = p => dbDo('readwrite', s => s.put({ id: p.id, n: p.n, src: p.src, thumb: p.thumb, filter: p.filter, text: p.text, conf: p.conf, ocr: p.ocr, layers: (p.layers || []).map(cleanLayer) }));
 const removePersisted = id => dbDo('readwrite', s => s.delete(id));
 const clearPersisted = () => dbDo('readwrite', s => s.clear());
 const loadPersisted = () => dbDo('readonly', s => s.getAll());
@@ -209,12 +212,12 @@ async function getSrcCanvas(p) {
   if (!srcCache.has(k)) { srcCache.set(k, await blobToCanvas(p.src)); trimCache(srcCache, 3); }
   return srcCache.get(k);
 }
-async function getProcessed(p) {
-  const k = p.id + '@' + p.ver + '@' + p.filter;
+async function getProcessed(p, f = p.filter) {
+  const k = p.id + '@' + p.ver + '@' + f;
   if (!procCache.has(k)) {
     const s = await getSrcCanvas(p);
     await sleep(0);
-    procCache.set(k, filterCanvas(s, p.filter)); trimCache(procCache, 3);
+    procCache.set(k, filterCanvas(s, f)); trimCache(procCache, 3);
   }
   return procCache.get(k);
 }
@@ -233,7 +236,7 @@ async function addFiles(files) {
       setProgress(`كنحضّر الصورة ${i} من ${files.length}`, '', i / files.length);
       const c = await blobToCanvas(f);
       const blob = await canvasToBlob(c);
-      const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), n: ++seq, src: blob, thumb: makeThumb(c), filter: 'doc', text: '', conf: null, ocr: 'idle', ver: 0 };
+      const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), n: ++seq, src: blob, thumb: makeThumb(c), filter: 'orig', layers: [], text: '', conf: null, ocr: 'idle', ver: 0 };
       state.pages.push(p);
       persistPage(p);
       await sleep(0);
@@ -251,6 +254,7 @@ async function deletePage() {
   const p = cur(); if (!p) return;
   if (!(await ask('نمسح هاد الصفحة؟', 'الصورة والنص ديالها غيتمسحو.', 'امسح'))) return;
   dropCaches(p); removePersisted(p.id);
+  state.sel = null;
   state.pages.splice(state.cur, 1);
   state.cur = clamp(state.cur, 0, state.pages.length - 1);
   renderAll();
@@ -260,7 +264,7 @@ async function newDoc() {
   if (!state.pages.length) return;
   if (!(await ask('مستند جديد؟', 'كاع الصفحات والنصوص الحالية غيتمسحو.', 'مسح وبدا من جديد'))) return;
   srcCache.clear(); procCache.clear();
-  state.pages = []; state.cur = 0; await clearPersisted();
+  state.pages = []; state.cur = 0; state.sel = null; await clearPersisted();
   renderAll();
 }
 
@@ -276,6 +280,8 @@ async function replaceSource(p, canvas) {
   p.src = await canvasToBlob(canvas);
   p.thumb = makeThumb(canvas);
   dropCaches(p); p.ver++;
+  if ((p.layers || []).length) { p.layers = []; toast('تبدّلات الصورة. ضغط «استخرج النص» مرة أخرى باش تبان الأسطر.', 4200); }
+  state.sel = null;
   persistPage(p);
   renderStrip(); renderImage();
 }
@@ -321,21 +327,410 @@ function renderStrip() {
 
 function selectPage(i) {
   flushEditor();
+  state.sel = null;
   state.cur = i; renderStrip(); renderImage(); renderText(); saveSettings();
 }
 
-let renderToken = 0;
+/* ───────── in-place editing: text layers drawn on the picture ───────── */
+const FONTS = {
+  sans: 'Arial, "Cairo", Helvetica, sans-serif',
+  serif: 'Georgia, "Times New Roman", "Cairo", serif',
+  mono: '"Courier New", "Cairo", monospace',
+};
+const mctx = document.createElement('canvas').getContext('2d');
+const view = { W: 0, H: 0 };
+let lidSeq = 0;
+const newLid = () => 'L' + Date.now().toString(36) + (++lidSeq);
+const lum = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+const cleanLayer = l => Object.fromEntries(Object.entries(l).filter(([k]) => k[0] !== '_'));
+const isChanged = l => l.kind === 'new' || l.text !== l.orig || l.del || l.ox || l.oy || l.size !== null ||
+  l.bold !== l.bold0 || l.font !== l.font0 || l.color !== null;
+const selLayer = () => { const p = cur(); return p && p.layers ? p.layers.find(l => l.id === state.sel) : null; };
+const rgbCss = c => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
+const hex2 = v => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0');
+const rgbHex = c => '#' + hex2(c[0]) + hex2(c[1]) + hex2(c[2]);
+
+function layersFromBlocks(blocks) {
+  const out = [];
+  for (const b of blocks || []) for (const para of b.paragraphs || []) for (const ln of para.lines || []) {
+    const t = (ln.text || '').replace(/\s+/g, ' ').trim();
+    const bb = ln.bbox;
+    if (!t || !bb || bb.x1 - bb.x0 < 4 || bb.y1 - bb.y0 < 4) continue;
+    const words = ln.words || [];
+    const bold = words.length > 0 && words.filter(w => w.is_bold).length > words.length / 2;
+    const font = words.length > 0 && words.filter(w => w.is_serif).length > words.length / 2 ? 'serif' : 'sans';
+    out.push({ id: newLid(), kind: 'ocr', text: t, orig: t, x: bb.x0, y: bb.y0, w: bb.x1 - bb.x0, h: bb.y1 - bb.y0,
+      ox: 0, oy: 0, size: null, bold, bold0: bold, font, font0: font, color: null, del: false });
+  }
+  return out;
+}
+
+/* OCR boxes are loose (and can swallow a coloured banner): shrink each one to the real ink. */
+function tightenLayer(sctx, l, IW, IH) {
+  const x = clamp(Math.floor(l.x), 0, IW - 1), y = clamp(Math.floor(l.y), 0, IH - 1);
+  const w = Math.min(IW - x, Math.ceil(l.w)), h = Math.min(IH - y, Math.ceil(l.h));
+  if (w < 6 || h < 6) return;
+  const d = sctx.getImageData(x, y, w, h).data;
+  // background = the most common colour in the box (a banner beats the paper next to it)
+  const cnt = new Int32Array(4096), sr = new Float64Array(4096), sg = new Float64Array(4096), sb = new Float64Array(4096);
+  for (let i = 0; i < w * h; i++) {
+    const q = ((d[i * 4] >> 4) << 8) | ((d[i * 4 + 1] >> 4) << 4) | (d[i * 4 + 2] >> 4);
+    cnt[q]++; sr[q] += d[i * 4]; sg[q] += d[i * 4 + 1]; sb[q] += d[i * 4 + 2];
+  }
+  let best = 0;
+  for (let q = 1; q < 4096; q++) if (cnt[q] > cnt[best]) best = q;
+  const bg = [sr[best] / cnt[best], sg[best] / cnt[best], sb[best] / cnt[best]];
+  const isInk = i => Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 110;
+  // rows that are ink from edge to edge are another surface (e.g. the edge of a banner), not letters
+  const wide = w > 3 * h, rowOk = new Uint8Array(h);
+  for (let yy = 0; yy < h; yy++) {
+    let c = 0;
+    for (let xx = 0; xx < w; xx++) if (isInk((yy * w + xx) * 4)) c++;
+    rowOk[yy] = c > 0 && !(wide && c > w * 0.7) ? 1 : 0;
+  }
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let yy = 0; yy < h; yy++) {
+    if (!rowOk[yy]) continue;
+    for (let xx = 0; xx < w; xx++) {
+      if (isInk((yy * w + xx) * 4)) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy; }
+    }
+  }
+  if (x1 < 0 || (x1 - x0 + 1) < 4 || (y1 - y0 + 1) < 6) return;
+  l.x = x + Math.max(0, x0 - 1); l.y = y + Math.max(0, y0 - 1);
+  l.w = Math.min(w, x1 - x0 + 3); l.h = Math.min(h, y1 - y0 + 3);
+}
+
+/* How tall the letters of a text are, in em (capitals, x-height letters, descenders). */
+function glyphSpan(t) {
+  const asc = /[A-Zbdfhklt0-9]/.test(t), desc = /[gjpqy]/.test(t);
+  return { top: asc ? 0.72 : (/[a-z]/.test(t) ? 0.53 : 0.72), bot: desc ? 0.21 : 0, desc };
+}
+
+function layerSize(l) {
+  if (l.size) return l.size;
+  if (l._auto) return l._auto;
+  const o = l.orig || l.text, g = glyphSpan(o);
+  let s = clamp(l.h / (g.top + g.bot), 8, 2000);
+  if (o.length >= 5) {
+    mctx.font = `${l.bold0 ? '700 ' : ''}${s}px ${FONTS[l.font0 || 'sans']}`;
+    const mw = mctx.measureText(o).width;
+    if (mw > 0) { const f = s * l.w / mw; if (f > s * 0.75 && f < s * 1.3) s = f; }
+  }
+  return (l._auto = s);
+}
+
+function baselineOf(l, size) {
+  if (l.kind === 'new') return l.y + l.h * 0.8 + l.oy;
+  return l.y + l.h - (glyphSpan(l.orig).desc ? 0.21 * size : 0) + l.oy;
+}
+
+function boxOf(l) {
+  const size = layerSize(l);
+  mctx.font = `${l.bold ? '700 ' : ''}${size}px ${FONTS[l.font]}`;
+  const tw = mctx.measureText(l.text || ' ').width;
+  const rtl = hasArabic(l.text);
+  const w = Math.max(l.kind === 'new' ? 0 : l.w, tw + 4);
+  const h = Math.max(l.h, size * 1.12);
+  const x = (rtl ? l.x + l.w - w : l.x) + l.ox;
+  return { x, y: l.y + (l.h - h) / 2 + l.oy, w, h, size, rtl };
+}
+
+/* Paint the area of a line with the colours around it (fades between the 4 edges). */
+function eraseRegion(sctx, octx, X, Y, W, H, IW, IH) {
+  X = Math.max(0, Math.floor(X)); Y = Math.max(0, Math.floor(Y));
+  W = Math.min(IW - X, Math.ceil(W)); H = Math.min(IH - Y, Math.ceil(H));
+  if (W < 2 || H < 2) return [255, 255, 255];
+  const t = 3;
+  const strip = (sx, sy, sw, sh) => sctx.getImageData(sx, sy, sw, sh).data;
+  const means = (d, n, byRow, sw) => {
+    const out = new Float32Array(n * 3), len = d.length / 4;
+    const per = len / n;
+    for (let i = 0; i < len; i++) {
+      const idx = byRow ? Math.floor(i / sw) : i % sw;
+      out[idx * 3] += d[i * 4]; out[idx * 3 + 1] += d[i * 4 + 1]; out[idx * 3 + 2] += d[i * 4 + 2];
+    }
+    for (let i = 0; i < out.length; i++) out[i] /= per;
+    // light smoothing so JPEG noise does not draw lines
+    const sm = new Float32Array(out.length);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) {
+      let s = 0, k = 0;
+      for (let j = -3; j <= 3; j++) { const q = i + j; if (q >= 0 && q < n) { s += out[q * 3 + c]; k++; } }
+      sm[i * 3 + c] = s / k;
+    }
+    return sm;
+  };
+  let L = X - t >= 0 ? means(strip(X - t, Y, t, H), H, true, t) : null;
+  let R = X + W + t <= IW ? means(strip(X + W, Y, t, H), H, true, t) : null;
+  let T = Y - t >= 0 ? means(strip(X, Y - t, W, t), W, false, W) : null;
+  let B = Y + H + t <= IH ? means(strip(X, Y + H, W, t), W, false, W) : null;
+  if (!L) L = R; if (!R) R = L; if (!T) T = B; if (!B) B = T;
+  const hOk = !!L, vOk = !!T;
+  const avg = [0, 0, 0]; let na = 0;
+  for (const a of [L, R, T, B]) if (a) { for (let i = 0; i < a.length; i += 3) { avg[0] += a[i]; avg[1] += a[i + 1]; avg[2] += a[i + 2]; na++; } }
+  if (!na) return [255, 255, 255];
+  avg[0] /= na; avg[1] /= na; avg[2] /= na;
+  const light = lum(avg[0], avg[1], avg[2]) > 128;
+  const img = octx.createImageData(W, H), d = img.data;
+  for (let y = 0; y < H; y++) {
+    const ty = (y + 0.5) / H;
+    for (let x = 0; x < W; x++) {
+      const tx = (x + 0.5) / W;
+      let h0 = 0, h1 = 0, h2 = 0, v0 = 0, v1 = 0, v2 = 0;
+      if (hOk) {
+        h0 = L[y * 3] * (1 - tx) + R[y * 3] * tx; h1 = L[y * 3 + 1] * (1 - tx) + R[y * 3 + 1] * tx; h2 = L[y * 3 + 2] * (1 - tx) + R[y * 3 + 2] * tx;
+      }
+      if (vOk) {
+        v0 = T[x * 3] * (1 - ty) + B[x * 3] * ty; v1 = T[x * 3 + 1] * (1 - ty) + B[x * 3 + 1] * ty; v2 = T[x * 3 + 2] * (1 - ty) + B[x * 3 + 2] * ty;
+      }
+      let r, g, b;
+      if (!hOk) { r = v0; g = v1; b = v2; }
+      else if (!vOk) { r = h0; g = h1; b = h2; }
+      else {
+        const lh = lum(h0, h1, h2), lv = lum(v0, v1, v2);
+        if (Math.abs(lh - lv) < 14) { r = (h0 + v0) / 2; g = (h1 + v1) / 2; b = (h2 + v2) / 2; }
+        else if ((lh >= lv) === light) { r = h0; g = h1; b = h2; } else { r = v0; g = v1; b = v2; }
+      }
+      const j = (y * W + x) * 4;
+      d[j] = r; d[j + 1] = g; d[j + 2] = b; d[j + 3] = 255;
+    }
+  }
+  octx.putImageData(img, X, Y);
+  return avg;
+}
+
+/* Colour of the letters: mean of the pixels that differ most from the background. */
+function inkOf(sctx, l, bg, IW, IH) {
+  const x = clamp(Math.floor(l.x), 0, IW - 1), y = clamp(Math.floor(l.y), 0, IH - 1);
+  const w = Math.max(1, Math.min(IW - x, Math.ceil(l.w))), h = Math.max(1, Math.min(IH - y, Math.ceil(l.h)));
+  const d = sctx.getImageData(x, y, w, h).data, n = w * h, bl = lum(bg[0], bg[1], bg[2]);
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) hist[Math.min(255, Math.abs(lum(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) - bl) | 0)]++;
+  let acc = 0, th = 255;
+  for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= n * 0.08) { th = v; break; } }
+  if (th < 40) return bl > 128 ? [20, 20, 20] : [240, 240, 240];
+  const s = [0, 0, 0]; let c = 0;
+  for (let i = 0; i < n; i++) {
+    const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
+    if (Math.abs(lum(r, g, b) - bl) >= th) { s[0] += r; s[1] += g; s[2] += b; c++; }
+  }
+  return c ? [s[0] / c, s[1] / c, s[2] / c] : [20, 20, 20];
+}
+
+function drawLayerText(ctx, l, ink) {
+  const b = boxOf(l);
+  ctx.font = `${l.bold ? '700 ' : ''}${b.size}px ${FONTS[l.font]}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.direction = b.rtl ? 'rtl' : 'ltr';
+  ctx.textAlign = b.rtl ? 'right' : 'left';
+  ctx.fillStyle = l.color || rgbCss(ink);
+  const m = ctx.measureText(l.text);
+  const ox = b.rtl ? b.x + b.w - 2 : b.x + (m.actualBoundingBoxLeft || 0);   // line the first letter up with the old one
+  ctx.fillText(l.text, ox, baselineOf(l, b.size));
+}
+
+/* The picture with every edit applied (full resolution). Used by the preview and by exports. */
+async function renderResult(p) {
+  const base = await getProcessed(p);
+  const act = (p.layers || []).filter(isChanged);
+  if (!act.length) return base;
+  const W = base.width, H = base.height;
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const ctx = out.getContext('2d');
+  ctx.drawImage(base, 0, 0);
+  const sctx = base.getContext('2d', { willReadFrequently: true });
+  const key = p.id + '@' + p.ver + '@' + p.filter;
+  for (const l of act) {
+    if (l.kind !== 'ocr') continue;
+    const pad = Math.max(2, Math.round(l.h * 0.14));
+    l._bg = eraseRegion(sctx, ctx, l.x - pad, l.y - pad, l.w + 2 * pad, l.h + 2 * pad, W, H);
+    if (l._inkKey !== key) { l._ink = inkOf(sctx, l, l._bg, W, H); l._inkKey = key; }
+  }
+  ctx.save();
+  for (const l of act) {
+    if (l.del || !l.text) continue;
+    drawLayerText(ctx, l, l.kind === 'new' ? [17, 17, 17] : (l._ink || [20, 20, 20]));
+  }
+  ctx.restore();
+  return out;
+}
+
+/* ───────── preview + overlay ───────── */
+let renderToken = 0, rafId = 0;
+const imgScale = () => $('#preview').getBoundingClientRect().width / (view.W || 1);
+
+async function drawPreview() {
+  const p = cur(); if (!p) return;
+  const r = await renderResult(p);
+  const cv = $('#preview');
+  if (cv.width !== r.width || cv.height !== r.height) { cv.width = r.width; cv.height = r.height; }
+  cv.getContext('2d').drawImage(r, 0, 0);
+  view.W = r.width; view.H = r.height;
+}
+function scheduleRender() {
+  if (rafId) return;
+  rafId = requestAnimationFrame(async () => { rafId = 0; await drawPreview(); });
+}
+
 async function renderImage() {
   const p = cur(); if (!p) return;
   const token = ++renderToken;
   $$('#filters button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === p.filter));
-  const c = await getProcessed(p);
+  await drawPreview();
   if (token !== renderToken) return;
-  const cv = $('#preview');
-  const k = Math.min(1, 1400 / Math.max(c.width, c.height));
-  cv.width = Math.round(c.width * k); cv.height = Math.round(c.height * k);
-  cv.getContext('2d').drawImage(c, 0, 0, cv.width, cv.height);
+  $('#wrap').style.width = state.zoom * 100 + '%';
+  $('#zoomLbl').textContent = Math.round(state.zoom * 100) + '%';
+  $('#hint').textContent = (p.layers && p.layers.length)
+    ? 'ضغط على أي سطر فالصورة باش تعدّلو. الصناديق الخضرا هي اللي تبدّلو.'
+    : 'ضغط على «استخرج النص» باش تبان الأسطر فوق الصورة وتقدر تعدّلها.';
+  renderOverlay();
 }
+
+function geom(el, b) {
+  el.style.left = b.x / view.W * 100 + '%'; el.style.top = b.y / view.H * 100 + '%';
+  el.style.width = b.w / view.W * 100 + '%'; el.style.height = b.h / view.H * 100 + '%';
+}
+
+function renderOverlay() {
+  const p = cur(), ov = $('#overlay');
+  ov.textContent = '';
+  if (!p || !view.W) { syncFmt(); return; }
+  for (const l of p.layers || []) {
+    const sel = state.sel === l.id;
+    if (!state.showBoxes && !sel) continue;
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'lbox' + (sel ? ' sel' : '') + (l.del ? ' del' : '') + (isChanged(l) && !l.del ? ' chg' : '');
+    el.dataset.id = l.id; el.setAttribute('aria-label', l.text);
+    geom(el, boxOf(l));
+    el.onclick = e => { e.stopPropagation(); selectLayer(l.id); };
+    ov.append(el);
+  }
+  const l = selLayer();
+  if (l && !l.del) placeInline(l);
+  syncFmt();
+}
+
+function placeInline(l) {
+  const ov = $('#overlay');
+  $$('.inline, .mv', ov).forEach(e => e.remove());
+  const b = boxOf(l), sc = imgScale(), px = b.size * sc, k = px / 16;
+  const inp = document.createElement('input');
+  inp.type = 'text'; inp.className = 'inline'; inp.value = l.text; inp.dir = 'auto';
+  inp.setAttribute('aria-label', 'عدّل هاد السطر');
+  inp.style.cssText = `left:${b.x * sc}px;top:${b.y * sc}px;width:${b.w * sc / k}px;height:${b.h * sc / k}px;` +
+    `font:${l.bold ? '700 ' : ''}16px ${FONTS[l.font]};transform:scale(${k});` +
+    `background:${l._bg ? rgbCss(l._bg) : '#fff'};color:${l.color || (l._ink ? rgbCss(l._ink) : '#111')};` +
+    `text-align:${b.rtl ? 'right' : 'left'};`;
+  inp.addEventListener('input', () => {
+    l.text = inp.value;
+    const nb = boxOf(l);
+    inp.style.width = nb.w * imgScale() / k + 'px';
+    const el = $(`.lbox[data-id="${l.id}"]`, ov); if (el) geom(el, nb);
+    scheduleRender(); schedulePersist(cur());
+  });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+  ov.append(inp);
+  const mv = document.createElement('button');
+  mv.type = 'button'; mv.className = 'mv'; mv.title = 'جرّ باش تحرّك السطر'; mv.setAttribute('aria-label', 'حرّك السطر'); mv.textContent = '✥';
+  mv.style.left = Math.max(0, b.x * sc - 2) + 'px'; mv.style.top = Math.max(0, b.y * sc - 30) + 'px';
+  mv.addEventListener('pointerdown', e => startMove(e, l, mv, inp));
+  ov.append(mv);
+  return inp;
+}
+
+function startMove(e, l, handle, inp) {
+  e.preventDefault(); e.stopPropagation();
+  handle.setPointerCapture(e.pointerId);
+  const sc = imgScale(), sx = e.clientX, sy = e.clientY, ox = l.ox, oy = l.oy;
+  const move = ev => {
+    l.ox = ox + (ev.clientX - sx) / sc; l.oy = oy + (ev.clientY - sy) / sc;
+    const b = boxOf(l);
+    const el = $(`.lbox[data-id="${l.id}"]`); if (el) geom(el, b);
+    inp.style.left = b.x * sc + 'px'; inp.style.top = b.y * sc + 'px';
+    handle.style.left = Math.max(0, b.x * sc - 2) + 'px'; handle.style.top = Math.max(0, b.y * sc - 30) + 'px';
+    scheduleRender();
+  };
+  const up = () => {
+    handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+    schedulePersist(cur()); renderOverlay();
+  };
+  handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+}
+
+function setZoom(z) {
+  state.zoom = clamp(z, 1, 4);
+  $('#wrap').style.width = state.zoom * 100 + '%';
+  $('#zoomLbl').textContent = Math.round(state.zoom * 100) + '%';
+  renderOverlay();
+}
+
+function selectLayer(id, focus = true) {
+  state.sel = id;
+  if (state.zoom < 2) { state.zoom = 2; $('#wrap').style.width = '200%'; $('#zoomLbl').textContent = '200%'; }
+  renderOverlay();
+  const l = selLayer(); if (!l) return;
+  const stage = $('#stage'), wrap = $('#wrap'), b = boxOf(l), sc = imgScale();
+  stage.scrollTo({ left: wrap.offsetLeft + (b.x + b.w / 2) * sc - stage.clientWidth / 2, top: wrap.offsetTop + (b.y + b.h / 2) * sc - stage.clientHeight / 3 });
+  const inp = $('.inline', $('#overlay'));
+  if (inp && focus) inp.focus({ preventScroll: true });
+}
+function deselect() { if (state.sel) { state.sel = null; renderOverlay(); } }
+
+function syncFmt() {
+  const l = selLayer(), bar = $('#fmtbar');
+  bar.hidden = !l;
+  if (!l) return;
+  $('#fmBold').setAttribute('aria-pressed', !!l.bold);
+  $('#fmFont').value = l.font;
+  $('#fmColor').value = l.color || (l._ink ? rgbHex(l._ink) : '#111111');
+  $('#fmDel').title = l.kind === 'new' ? 'امسح هاد النص' : (l.del ? 'رجّع السطر' : 'امسح السطر من الصورة');
+  $('#fmDel').setAttribute('aria-label', $('#fmDel').title);
+  $('#fmRevert').hidden = l.kind === 'new';
+}
+function editSel(fn) {
+  const l = selLayer(); if (!l) return;
+  fn(l); schedulePersist(cur()); scheduleRender(); renderOverlay();
+}
+function revertLayer(l) {
+  l.text = l.orig; l.ox = 0; l.oy = 0; l.size = null; l.bold = l.bold0; l.font = l.font0; l.color = null; l.del = false;
+}
+
+function addText() {
+  const p = cur(); if (!p) return;
+  const stage = $('#stage'), wrap = $('#wrap'), sc = imgScale() || 1;
+  const size = Math.round(Math.max(24, view.W * 0.035));
+  const text = 'نص جديد';
+  mctx.font = `${size}px ${FONTS.sans}`;
+  const w = mctx.measureText(text).width + 4;
+  const cx = (stage.scrollLeft + stage.clientWidth / 2 - wrap.offsetLeft) / sc;
+  const cy = (stage.scrollTop + stage.clientHeight / 2 - wrap.offsetTop) / sc;
+  const l = { id: newLid(), kind: 'new', text, orig: '', x: clamp(cx - w / 2, 0, view.W - w), y: clamp(cy - size * 0.6, 0, view.H - size * 1.2),
+    w, h: size * 1.2, ox: 0, oy: 0, size, bold: false, bold0: false, font: 'sans', font0: 'sans', color: null, del: false };
+  p.layers = p.layers || []; p.layers.push(l);
+  schedulePersist(p);
+  scheduleRender();
+  selectLayer(l.id);
+  const inp = $('.inline', $('#overlay')); if (inp) inp.select();
+}
+
+async function resetEdits() {
+  const p = cur(); if (!p || !(p.layers || []).some(isChanged)) { toast('ما كاين حتى تعديل'); return; }
+  if (!(await ask('نرجّع الصورة كيف كانت؟', 'كاع التعديلات اللي درتي على الصورة غيتمسحو.', 'رجّع الأصل'))) return;
+  p.layers = p.layers.filter(l => l.kind !== 'new');
+  p.layers.forEach(revertLayer);
+  state.sel = null; schedulePersist(p); renderImage();
+}
+
+function textFromLayers(p) {
+  const ls = (p.layers || []).filter(l => !l.del && l.text.trim()).sort((a, b) => (a.y + a.oy) - (b.y + b.oy) || a.x - b.x);
+  let out = '', prev = null;
+  for (const l of ls) {
+    if (prev) out += ((l.y + l.oy) - (prev.y + prev.oy + prev.h) > prev.h * 0.9) ? '\n\n' : '\n';
+    out += l.text; prev = l;
+  }
+  return out;
+}
+
 
 function renderText() {
   const p = cur(); if (!p) return;
@@ -461,15 +856,18 @@ async function runOcr(indices) {
       ocrCtx.i = k;
       ocrCtx.label = targets.length > 1 ? `كنقرا الصفحة ${state.pages.indexOf(p) + 1} (${k + 1}/${targets.length})` : 'كنقرا النص…';
       setProgress(ocrCtx.label, '', k / targets.length);
-      const c = await getProcessed(p);
-      const { data } = await w.recognize(c);
+      const c = await getProcessed(p, 'doc');   // same size as the picture, cleaner for reading
+      const { data } = await w.recognize(c, {}, { text: true, blocks: true });
       p.text = cleanOcr(data.text); p.conf = Math.round(data.confidence); p.ocr = 'done';
+      p.layers = layersFromBlocks(data.blocks);
+      const sc0 = await getSrcCanvas(p), sx0 = sc0.getContext('2d', { willReadFrequently: true });
+      p.layers.forEach(l => tightenLayer(sx0, l, sc0.width, sc0.height));
       persistPage(p);
-      if (p === cur()) renderText();
+      if (p === cur()) { state.sel = null; renderText(); renderImage(); }
     }
     renderStrip();
     if (targets.length === 1 && !targets[0].text) toast('ما لقيت حتى نص. جرّب فلتر آخر ولا لغة أخرى.', 4200);
-    else { toast('تقرا النص. دابا تقدر تعدّلو.'); setTab('txt'); }
+    else { toast('تقرا النص. ضغط على أي سطر فالصورة باش تعدّلو.', 4000); setTab('img'); }
   } catch (e) {
     console.error(e);
     try { if (worker) await worker.terminate(); } catch (e2) { /* ignore */ }
@@ -597,7 +995,7 @@ async function saveFile(name, blob) {
 }
 
 const exp = { fmt: 'pdf-scan', scope: 'all' };
-const EXT = { 'pdf-scan': 'pdf', 'pdf-text': 'pdf', docx: 'docx', xlsx: 'xlsx', txt: 'txt' };
+const EXT = { img: 'jpg', 'pdf-scan': 'pdf', 'pdf-text': 'pdf', docx: 'docx', xlsx: 'xlsx', txt: 'txt' };
 
 function openExport() {
   flushEditor();
@@ -614,19 +1012,20 @@ function syncExportUi() {
   $$('#scope button').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === exp.scope));
   $('#optXlsx').hidden = exp.fmt !== 'xlsx';
   const list = exportPages();
-  const needText = exp.fmt !== 'pdf-scan';
+  const needText = exp.fmt !== 'pdf-scan' && exp.fmt !== 'img';
+  $('#optScope').hidden = state.pages.length < 2 || exp.fmt === 'img';
   const empty = needText ? list.filter(p => !p.text.trim()).map(p => state.pages.indexOf(p) + 1) : [];
   const w = $('#exWarn');
   if (empty.length) { w.hidden = false; w.textContent = 'الصفحة ' + empty.join('، ') + ' ما فيهاش نص. دير «استخرج النص» قبل.'; }
   else w.hidden = true;
 }
-const exportPages = () => exp.scope === 'cur' ? [cur()] : state.pages.slice();
+const exportPages = () => (exp.scope === 'cur' || exp.fmt === 'img') ? [cur()] : state.pages.slice();
 
 async function buildScanPdf(pages) {
   const { jsPDF } = window.jspdf; let doc = null;
   for (let i = 0; i < pages.length; i++) {
     setProgress('كنصاوب PDF…', `الصفحة ${i + 1} من ${pages.length}`, i / pages.length);
-    const c = await getProcessed(pages[i]);
+    const c = await renderResult(pages[i]);
     const land = c.width > c.height;
     const fmt = land ? [842, 595] : [595, 842];
     if (!doc) doc = new jsPDF({ unit: 'pt', format: [595, 842], orientation: land ? 'l' : 'p' });
@@ -742,7 +1141,8 @@ async function doExport() {
   showProgress('كنصاوب الملف…', '', 0.05);
   let blob;
   try {
-    if (exp.fmt === 'pdf-scan') blob = await buildScanPdf(pages);
+    if (exp.fmt === 'img') blob = await canvasToBlob(await renderResult(pages[0]), 'image/jpeg', 0.93);
+    else if (exp.fmt === 'pdf-scan') blob = await buildScanPdf(pages);
     else if (exp.fmt === 'pdf-text') blob = await buildTextPdf(pages);
     else if (exp.fmt === 'docx') blob = await buildDocx(pages);
     else if (exp.fmt === 'xlsx') blob = buildXlsx(pages);
@@ -780,6 +1180,32 @@ function init() {
   $('#btnDel').onclick = deletePage;
   initCrop();
 
+  $('#btnAddText').onclick = addText;
+  $('#btnBoxes').onclick = () => { state.showBoxes = !state.showBoxes; $('#btnBoxes').setAttribute('aria-pressed', state.showBoxes); renderOverlay(); };
+  $('#btnZoomIn').onclick = () => setZoom(state.zoom + (state.zoom < 2 ? 0.5 : 1));
+  $('#btnZoomOut').onclick = () => setZoom(state.zoom - (state.zoom <= 2 ? 0.5 : 1));
+  $('#btnResetEdits').onclick = resetEdits;
+  $('#overlay').addEventListener('click', e => { if (e.target.id === 'overlay') deselect(); });
+  $('#fmSizeUp').onclick = () => editSel(l => { l.size = Math.round(layerSize(l) * 1.08 * 10) / 10; });
+  $('#fmSizeDn').onclick = () => editSel(l => { l.size = Math.round(layerSize(l) * 0.92 * 10) / 10; });
+  $('#fmBold').onclick = () => editSel(l => { l.bold = !l.bold; });
+  $('#fmFont').onchange = e => editSel(l => { l.font = e.target.value; });
+  $('#fmColor').addEventListener('input', e => { const l = selLayer(); if (!l) return; l.color = e.target.value; schedulePersist(cur()); scheduleRender(); });
+  $('#fmDel').onclick = () => {
+    const l = selLayer(), p = cur(); if (!l) return;
+    if (l.kind === 'new') { p.layers = p.layers.filter(x => x !== l); state.sel = null; schedulePersist(p); scheduleRender(); renderOverlay(); }
+    else editSel(x => { x.del = !x.del; });
+  };
+  $('#fmRevert').onclick = () => editSel(revertLayer);
+  $('#fmDone').onclick = deselect;
+  $('#btnFromImg').onclick = async () => {
+    const p = cur(); if (!p) return;
+    const t = textFromLayers(p);
+    if (!t) { toast('ما كاين حتى سطر فالصورة. دير «استخرج النص» قبل.'); return; }
+    if ($('#editor').value.trim() && !(await ask('نعوّض النص؟', 'النص اللي فهاد الخانة غيتعوّض بالنص اللي فالصورة المعدّلة.', 'عوّض'))) return;
+    setEditorText(t); toast('تحدّث النص من الصورة');
+  };
+
   $('#btnOcr').onclick = $('#btnOcr2').onclick = () => runOcr([state.cur]);
   $('#btnOcrAll').onclick = () => runOcr(state.pages.map((_, i) => i));
 
@@ -812,7 +1238,7 @@ function init() {
   $('#btnDoExport').onclick = doExport;
 
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { for (const m of ['#exportModal', '#cropModal']) $(m).hidden = true; }
+    if (e.key === 'Escape') { for (const m of ['#exportModal', '#cropModal']) $(m).hidden = true; deselect(); }
   });
   addEventListener('pagehide', flushPersist);
   document.addEventListener('visibilitychange', () => { if (document.hidden) flushPersist(); });
@@ -825,7 +1251,7 @@ async function restore() {
   const rows = await loadPersisted();
   if (!rows || !rows.length) return;
   rows.sort((a, b) => a.n - b.n);
-  state.pages = rows.map(r => ({ ...r, ver: 0 }));
+  state.pages = rows.map(r => ({ ...r, layers: r.layers || [], ver: 0 }));
   seq = Math.max(...rows.map(r => r.n), 0);
   try { state.cur = clamp(JSON.parse(localStorage.getItem('ds.settings') || '{}').cur | 0, 0, state.pages.length - 1); } catch (e) { state.cur = 0; }
   renderAll();

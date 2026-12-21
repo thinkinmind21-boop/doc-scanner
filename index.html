@@ -60,7 +60,7 @@
         <b class="c tl"></b><b class="c tr"></b><b class="c bl"></b><b class="c br"></b>
       </div>
       <h2>بدا بصورة ديال ورقة</h2>
-      <p>صوّر الورقة بالتيليفون ولا اختار صورة من المعرض. من بعد التطبيق كيقرا النص وانتا تعدّلو.</p>
+      <p>صوّر الورقة بالتيليفون ولا اختار صورة من المعرض. من بعد التطبيق كيقرا الأسطر وانتا تعدّلها مباشرة فوق الصورة.</p>
       <div class="empty-actions">
         <button class="btn primary lg" type="button" data-act="cam"><svg width="22" height="22"><use href="#i-camera"/></svg>صوّر بالكاميرا</button>
         <button class="btn lg" type="button" data-act="gal"><svg width="22" height="22"><use href="#i-image"/></svg>اختار من المعرض</button>
@@ -68,7 +68,7 @@
       <ol class="steps">
         <li><b>1</b>صوّر</li>
         <li><b>2</b>استخرج النص</li>
-        <li><b>3</b>عدّل</li>
+        <li><b>3</b>عدّل فوق الصورة</li>
         <li><b>4</b>PDF / Word / Excel</li>
       </ol>
     </div>
@@ -98,7 +98,28 @@
             <button class="ibtn danger" type="button" id="btnDel" title="مسح الصفحة" aria-label="مسح الصفحة"><svg width="20" height="20"><use href="#i-trash"/></svg></button>
           </div>
         </div>
-        <div class="stage" id="stage"><canvas id="preview"></canvas></div>
+        <div class="toolbar tools2">
+          <button class="btn sm" type="button" id="btnAddText"><svg width="18" height="18"><use href="#i-plus"/></svg>زيد نص</button>
+          <button class="btn sm" type="button" id="btnBoxes" aria-pressed="true">الصناديق</button>
+          <div class="zoom" role="group" aria-label="التكبير">
+            <button class="ibtn txt" type="button" id="btnZoomOut" aria-label="صغّر">−</button>
+            <span id="zoomLbl">100%</span>
+            <button class="ibtn txt" type="button" id="btnZoomIn" aria-label="كبّر">+</button>
+          </div>
+          <button class="btn sm ghost" type="button" id="btnResetEdits">رجّع الأصل</button>
+        </div>
+        <p class="hint" id="hint"></p>
+        <div class="fmtbar" id="fmtbar" hidden>
+          <button class="ibtn txt" type="button" id="fmSizeDn" aria-label="صغّر الخط">أ−</button>
+          <button class="ibtn txt" type="button" id="fmSizeUp" aria-label="كبّر الخط">أ+</button>
+          <button class="ibtn txt" type="button" id="fmBold" aria-pressed="false" aria-label="غليظ"><b>B</b></button>
+          <input type="color" id="fmColor" aria-label="اللون">
+          <select id="fmFont" aria-label="نوع الخط"><option value="sans">Sans</option><option value="serif">Serif</option><option value="mono">Mono</option></select>
+          <button class="ibtn" type="button" id="fmDel"><svg width="20" height="20"><use href="#i-trash"/></svg></button>
+          <button class="ibtn txt" type="button" id="fmRevert">رجّع</button>
+          <button class="btn sm primary" type="button" id="fmDone">تمّ</button>
+        </div>
+        <div class="stage" id="stage"><div class="wrap" id="wrap"><canvas id="preview"></canvas><div class="overlay" id="overlay"></div></div></div>
         <div class="cta">
           <button class="btn primary lg" type="button" id="btnOcr2"><svg width="22" height="22"><use href="#i-scan"/></svg><span id="ocrLabel2">استخرج النص</span></button>
         </div>
@@ -111,6 +132,7 @@
           <div class="icons">
             <button class="ibtn" type="button" id="btnFind" title="لقا وبدّل" aria-label="لقا وبدّل" aria-pressed="false"><svg width="20" height="20"><use href="#i-search"/></svg></button>
             <button class="ibtn" type="button" id="btnJoin" title="لمّ الأسطر فـ فقرات" aria-label="لمّ الأسطر فـ فقرات"><svg width="20" height="20"><use href="#i-lines"/></svg></button>
+            <button class="ibtn txt" type="button" id="btnFromImg" title="خذ النص من الصورة المعدّلة">من الصورة</button>
             <button class="ibtn txt" type="button" id="btnFontDn" title="صغّر الخط" aria-label="صغّر الخط">أ−</button>
             <button class="ibtn txt" type="button" id="btnFontUp" title="كبّر الخط" aria-label="كبّر الخط">أ+</button>
             <button class="ibtn txt" type="button" id="btnDir" title="اتجاه الكتابة" aria-label="اتجاه الكتابة">⇄ تلقائي</button>
@@ -154,8 +176,9 @@
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="exTitle">
     <div class="sheet-head"><h3 id="exTitle">صدّر</h3><button class="ibtn" type="button" data-close aria-label="سدّ"><svg width="20" height="20"><use href="#i-close"/></svg></button></div>
     <div class="formats" id="formats" role="radiogroup" aria-label="الصيغة">
-      <button type="button" role="radio" aria-checked="true" data-fmt="pdf-scan"><b>PDF</b><span>الصورة كيف هي (سكان)</span></button>
-      <button type="button" role="radio" aria-checked="false" data-fmt="pdf-text"><b>PDF</b><span>النص اللي عدّلتي</span></button>
+      <button type="button" role="radio" aria-checked="true" data-fmt="pdf-scan"><b>PDF</b><span>الصورة مع تعديلاتك</span></button>
+      <button type="button" role="radio" aria-checked="false" data-fmt="img"><b>JPG</b><span>الصورة المعدّلة</span></button>
+      <button type="button" role="radio" aria-checked="false" data-fmt="pdf-text"><b>PDF</b><span>غير النص (صفحة نص)</span></button>
       <button type="button" role="radio" aria-checked="false" data-fmt="docx"><b>Word</b><span>.docx يتعدّل</span></button>
       <button type="button" role="radio" aria-checked="false" data-fmt="xlsx"><b>Excel</b><span>.xlsx جدول</span></button>
       <button type="button" role="radio" aria-checked="false" data-fmt="txt"><b>TXT</b><span>نص عادي</span></button>

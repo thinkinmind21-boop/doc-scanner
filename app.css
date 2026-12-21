@@ -116,14 +116,14 @@ svg { flex: none; }
 .tabs button[aria-selected="true"] { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
 
 .panes { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; }
-.pane { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.pane { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; min-width: 0; overflow: clip; }
 body[data-tab="img"] #paneTxt, body[data-tab="txt"] #paneImg { display: none; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
 .toolbar .icons { display: flex; flex-wrap: wrap; gap: 2px; margin-inline-start: auto; }
 
-.stage { flex: 1; min-height: 52vh; display: grid; place-items: center; padding: 14px; background:
+.stage { position: relative; flex: 1; min-height: 40vh; max-height: 72vh; display: block; padding: 10px; background:
   repeating-conic-gradient(var(--surface-2) 0 25%, var(--bg) 0 50%) 0 0 / 22px 22px; overflow: auto; }
-#preview { max-width: 100%; height: auto; background: #fff; border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.22); }
+
 
 #editor { flex: 1; min-height: 52vh; width: 100%; border: 0; resize: none; background: var(--surface); padding: 16px; font-size: 18px; line-height: 1.8; outline: none; }
 #editor:focus-visible { outline: 3px solid var(--frame); outline-offset: -3px; }
@@ -189,10 +189,32 @@ body[data-empty="1"] .dock .main { display: none; }
   .tabs { display: none; }
   .panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
   body[data-tab="img"] #paneTxt, body[data-tab="txt"] #paneImg { display: flex; }
-  .stage, #editor { min-height: 62vh; }
+  #editor { min-height: 62vh; }
   .thumb { width: 64px; height: 86px; }
 }
 
 .cta { padding: 12px; border-top: 1px solid var(--line); background: var(--surface-2); display: flex; }
 .cta .btn { flex: 1; }
 @media (min-width: 920px) { .cta { display: none; } }
+
+/* in-place editing */
+.tools2 { border-top: 1px solid var(--line); }
+.tools2 .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.zoom { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .85rem; }
+.zoom .ibtn { font-size: 1.2rem; }
+.hint { margin: 0; padding: 8px 14px; color: var(--muted); font-size: .85rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+.fmtbar { position: sticky; top: 0; z-index: 12; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px; background: var(--accent-soft); border-bottom: 2px solid var(--accent); }
+.fmtbar input[type="color"] { width: 40px; height: 36px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.fmtbar select { min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 0 6px; }
+.fmtbar .btn { margin-inline-start: auto; }
+.wrap { position: relative; margin: 0 auto; width: 100%; }
+.wrap canvas { display: block; width: 100%; height: auto; background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.22); }
+.overlay { position: absolute; inset: 0; direction: ltr; }
+.lbox { position: absolute; padding: 0; margin: 0; border: 1px dashed color-mix(in srgb, var(--accent) 80%, transparent); background: transparent; cursor: pointer; border-radius: 2px; }
+.lbox:hover { background: rgba(10, 108, 116, .12); }
+.lbox.chg { border: 1.5px solid #1fa971; }
+.lbox.del { border: 1.5px dashed var(--danger); background: rgba(180, 35, 24, .12); }
+.lbox.sel { border: 2px solid var(--frame); background: transparent; }
+input.inline { position: absolute; transform-origin: top left; margin: 0; padding: 0 2px; border: 0; outline: 2px solid var(--frame); outline-offset: 0; line-height: 1; border-radius: 0; box-sizing: border-box; }
+.mv { position: absolute; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 8px 8px 8px 0; background: var(--frame); color: #111; font-size: 18px; line-height: 1; cursor: grab; touch-action: none; }
+@media (min-width: 920px) { .stage { min-height: 62vh; max-height: 78vh; } }
